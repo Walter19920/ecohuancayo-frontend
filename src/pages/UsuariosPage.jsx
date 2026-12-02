@@ -16,9 +16,10 @@ import {
   cambiarEstadoUsuario,
   cambiarPasswordUsuario,
   crearUsuario,
+  listarTodosLosUsuarios,
   listarUsuarios,
 } from "../services/usuarioService";
-import { listarEmpleados } from "../services/empleadoService";
+import { listarTodosLosEmpleados } from "../services/empleadoService";
 import ConfirmModal from "../components/ui/ConfirmModal";
 import ModalCambioContrasena from "../components/ui/ModalCambioContrasena";
 import { useToast } from "../context/ToastContext";
@@ -29,7 +30,6 @@ import {
   mensajeDeError,
   textoEstado,
 } from "../utils/formatters";
-import { PAGINA_AUXILIAR } from "../utils/paginacion";
 import Pagination from "../components/ui/Pagination";
 import { validarUsuario } from "../utils/validaciones";
 
@@ -178,12 +178,15 @@ export default function UsuariosPage() {
   const { toast } = useToast();
 
   const [usuarios, setUsuarios] = useState([]);
+  const [usuariosGlobales, setUsuariosGlobales] = useState([]);
   const [empleados, setEmpleados] = useState([]);
   const [busqueda, setBusqueda] = useState("");
   const [busquedaDebounced, setBusquedaDebounced] = useState("");
   const [cargando, setCargando] = useState(true);
+  const [cargandoGlobal, setCargandoGlobal] = useState(true);
   const [recargando, setRecargando] = useState(false);
   const [error, setError] = useState("");
+  const [errorGlobal, setErrorGlobal] = useState("");
   const [errorEmpleados, setErrorEmpleados] = useState("");
   const [recarga, setRecarga] = useState(0);
   const [pagina, setPagina] = useState(1);
@@ -211,35 +214,27 @@ export default function UsuariosPage() {
     let activo = true;
 
     async function cargar() {
-      const [resultadoUsuarios, resultadoEmpleados] = await Promise.allSettled([
-        listarUsuarios({
+      try {
+        const resultado = await listarUsuarios({
           busqueda: busquedaDebounced,
           pagina,
           tamanio_pagina: tamanioPagina,
-        }),
-        listarEmpleados(PAGINA_AUXILIAR),
-      ]);
+        });
 
-      if (!activo) return;
+        if (!activo) return;
 
-      if (resultadoUsuarios.status === "fulfilled") {
-        setUsuarios(resultadoUsuarios.value.items);
-        setTotal(resultadoUsuarios.value.total);
-        setTotalPaginas(resultadoUsuarios.value.total_paginas);
+        setUsuarios(resultado.items);
+        setTotal(resultado.total);
+        setTotalPaginas(resultado.total_paginas);
         setError("");
-      } else {
-        setError(mensajeDeError(resultadoUsuarios.reason));
+      } catch (err) {
+        if (activo) setError(mensajeDeError(err));
+      } finally {
+        if (activo) {
+          setCargando(false);
+          setRecargando(false);
+        }
       }
-
-      if (resultadoEmpleados.status === "fulfilled") {
-        setEmpleados(resultadoEmpleados.value.items);
-        setErrorEmpleados("");
-      } else {
-        setErrorEmpleados(mensajeDeError(resultadoEmpleados.reason));
-      }
-
-      setCargando(false);
-      setRecargando(false);
     }
 
     cargar();
@@ -249,6 +244,44 @@ export default function UsuariosPage() {
     };
   }, [busquedaDebounced, pagina, tamanioPagina, recarga]);
 
+  useEffect(() => {
+    let activo = true;
+
+    async function cargarGlobales() {
+      setCargandoGlobal(true);
+
+      const [resultadoUsuarios, resultadoEmpleados] =
+        await Promise.allSettled([
+          listarTodosLosUsuarios(),
+          listarTodosLosEmpleados(),
+        ]);
+
+      if (!activo) return;
+
+      if (resultadoUsuarios.status === "fulfilled") {
+        setUsuariosGlobales(resultadoUsuarios.value);
+        setErrorGlobal("");
+      } else {
+        setErrorGlobal(mensajeDeError(resultadoUsuarios.reason));
+      }
+
+      if (resultadoEmpleados.status === "fulfilled") {
+        setEmpleados(resultadoEmpleados.value);
+        setErrorEmpleados("");
+      } else {
+        setErrorEmpleados(mensajeDeError(resultadoEmpleados.reason));
+      }
+
+      setCargandoGlobal(false);
+    }
+
+    cargarGlobales();
+
+    return () => {
+      activo = false;
+    };
+  }, [recarga]);
+
   function recargar() {
     setRecargando(true);
     setRecarga((valor) => valor + 1);
@@ -256,17 +289,18 @@ export default function UsuariosPage() {
 
   const empleadosDisponibles = useMemo(() => {
     const idsConUsuario = new Set(
-      usuarios.map((usuario) => Number(usuario.id_empleado)),
+      usuariosGlobales.map((usuario) => Number(usuario.id_empleado)),
     );
     return empleados.filter(
       (empleado) => !idsConUsuario.has(Number(empleado.id_empleado)),
     );
-  }, [empleados, usuarios]);
+  }, [empleados, usuariosGlobales]);
 
-  const totalActivos = usuarios.filter(
+  const totalGlobal = usuariosGlobales.length;
+  const totalActivos = usuariosGlobales.filter(
     (usuario) => usuario.estado !== false,
   ).length;
-  const totalInactivos = usuarios.length - totalActivos;
+  const totalInactivos = totalGlobal - totalActivos;
 
   function limpiarError(campo) {
     setErrores((anteriores) => {
@@ -431,13 +465,25 @@ export default function UsuariosPage() {
         </div>
       </header>
 
+      {errorGlobal ? (
+        <div className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
+          <TriangleExclamationPoint
+            className="mt-0.5 size-4 shrink-0 text-amber-600"
+            aria-hidden="true"
+          />
+          <p className="text-sm text-amber-800">
+            No se pudieron cargar los datos globales de usuarios: {errorGlobal}
+          </p>
+        </div>
+      ) : null}
+
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="tarjeta-eco p-4">
           <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
             Total
           </p>
           <p className="mt-1 text-2xl font-bold text-slate-900">
-            {total.toLocaleString("es-PE")}
+            {cargandoGlobal ? "…" : totalGlobal.toLocaleString("es-PE")}
           </p>
         </div>
         <div className="tarjeta-eco p-4">
@@ -445,7 +491,7 @@ export default function UsuariosPage() {
             Activos
           </p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">
-            {totalActivos}
+            {cargandoGlobal ? "…" : totalActivos}
           </p>
         </div>
         <div className="tarjeta-eco p-4">
@@ -453,7 +499,7 @@ export default function UsuariosPage() {
             Inactivos
           </p>
           <p className="mt-1 text-2xl font-bold text-red-700">
-            {totalInactivos}
+            {cargandoGlobal ? "…" : totalInactivos}
           </p>
         </div>
       </div>
@@ -729,9 +775,13 @@ export default function UsuariosPage() {
             error={errores.id_empleado}
             requerido
             ayuda={
-              empleadosDisponibles.length === 0
-                ? "No hay empleados disponibles sin usuario. Registra uno en Operaciones."
-                : "Solo se muestran empleados sin cuenta de acceso."
+              cargandoGlobal
+                ? "Cargando empleados disponibles…"
+                : errorGlobal
+                  ? "No se pudo verificar qué empleados ya tienen cuenta. Actualiza la página para reintentar."
+                  : empleadosDisponibles.length === 0
+                    ? "No hay empleados disponibles sin usuario. Registra uno en Operaciones."
+                    : "Solo se muestran empleados sin cuenta de acceso."
             }
           >
             <select
@@ -742,7 +792,7 @@ export default function UsuariosPage() {
               }
               className={claseInput(Boolean(errores.id_empleado))}
               aria-invalid={Boolean(errores.id_empleado)}
-              disabled={guardando}
+              disabled={guardando || cargandoGlobal || Boolean(errorGlobal)}
             >
               <option value="">Selecciona un empleado</option>
               {empleadosDisponibles.map((empleado) => (

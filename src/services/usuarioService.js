@@ -1,6 +1,7 @@
 import api from "../api/axiosClient";
 import { normalizarRol } from "../utils/validaciones";
 import {
+  PAGINA_AUXILIAR,
   normalizarPaginado,
   parametrosPaginados,
 } from "../utils/paginacion";
@@ -11,6 +12,27 @@ export async function listarUsuarios(opciones = {}) {
     params: parametrosPaginados(opciones),
   });
   return normalizarPaginado(data);
+}
+
+/** GET /usuarios recorriendo todas las páginas. Devuelve la lista completa. */
+export async function listarTodosLosUsuarios() {
+  const primera = await listarUsuarios(PAGINA_AUXILIAR);
+  const usuarios = [...primera.items];
+  const totalPaginas = Number(primera.total_paginas) || 0;
+
+  for (let pagina = 2; pagina <= totalPaginas; pagina += 1) {
+    const respuesta = await listarUsuarios({
+      pagina,
+      tamanio_pagina: PAGINA_AUXILIAR.tamanio_pagina,
+    });
+    usuarios.push(...respuesta.items);
+  }
+
+  return [
+    ...new Map(
+      usuarios.map((usuario) => [usuario.id_usuario, usuario]),
+    ).values(),
+  ];
 }
 
 /** POST /usuarios (solo ADMIN) */

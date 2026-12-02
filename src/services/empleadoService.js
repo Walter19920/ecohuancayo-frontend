@@ -1,5 +1,6 @@
 import api from "../api/axiosClient";
 import {
+  PAGINA_AUXILIAR,
   normalizarPaginado,
   parametrosPaginados,
 } from "../utils/paginacion";
@@ -16,6 +17,27 @@ export async function listarEmpleados(opciones = {}) {
     params: parametrosPaginados(opciones),
   });
   return normalizarPaginado(data);
+}
+
+/** GET /empleados recorriendo todas las páginas. Devuelve la lista completa. */
+export async function listarTodosLosEmpleados() {
+  const primera = await listarEmpleados(PAGINA_AUXILIAR);
+  const empleados = [...primera.items];
+  const totalPaginas = Number(primera.total_paginas) || 0;
+
+  for (let pagina = 2; pagina <= totalPaginas; pagina += 1) {
+    const respuesta = await listarEmpleados({
+      pagina,
+      tamanio_pagina: PAGINA_AUXILIAR.tamanio_pagina,
+    });
+    empleados.push(...respuesta.items);
+  }
+
+  return [
+    ...new Map(
+      empleados.map((empleado) => [empleado.id_empleado, empleado]),
+    ).values(),
+  ];
 }
 
 /** POST /empleados (ADMIN o SUPERVISOR) */
