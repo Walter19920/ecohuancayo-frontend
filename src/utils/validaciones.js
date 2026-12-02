@@ -9,6 +9,13 @@
 export const RUC_REGEX = /^\d{11}$/;
 export const DNI_REGEX = /^\d{8}$/;
 export const CORREO_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/**
+ * Correo de cliente: formato completo `usuario@dominio.extensión`.
+ * Se rechaza la extensión incompleta `.co` (por ejemplo `usuario@gmail.co`),
+ * aunque se aceptan extensiones de dos letras como `.pe`.
+ */
+export const CORREO_CLIENTE_REGEX =
+  /^(?!.*\.co$)[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
 export const TELEFONO_REGEX = /^9\d{8}$/;
 export const PLACA_REGEX = /^([A-Z]{3}-\d{3}|[A-Z]{2}-\d{4}|[A-Z]\d[A-Z]-\d{3})$/;
 export const HORA_REGEX = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
@@ -65,6 +72,15 @@ export function validarDni(valor) {
 export function validarCorreo(valor) {
   if (esVacio(valor)) return "El correo es obligatorio.";
   if (!CORREO_REGEX.test(String(valor).trim())) return "Ingresa un correo válido.";
+  return null;
+}
+
+/** Correo obligatorio del cliente con formato completo. */
+export function validarCorreoCliente(valor) {
+  if (esVacio(valor)) return "El correo electrónico es obligatorio.";
+  if (!CORREO_CLIENTE_REGEX.test(String(valor).trim())) {
+    return "Ingresa un correo electrónico válido.";
+  }
   return null;
 }
 
@@ -314,16 +330,14 @@ export function validarCliente(datos, opciones = {}) {
   );
   if (errorDireccion) errores.direccion = errorDireccion;
 
-  if (!esVacio(datos?.correo)) {
-    const errorCorreo = validarCorreo(datos.correo);
-    if (errorCorreo) {
-      errores.correo = errorCorreo;
-    } else if (
-      String(datos.correo).trim().toLowerCase().endsWith("@ecohuancayo.pe")
-    ) {
-      errores.correo =
-        "El correo @ecohuancayo.pe está reservado para usuarios internos.";
-    }
+  const errorCorreo = validarCorreoCliente(datos?.correo);
+  if (errorCorreo) {
+    errores.correo = errorCorreo;
+  } else if (
+    String(datos.correo).trim().toLowerCase().endsWith("@ecohuancayo.pe")
+  ) {
+    errores.correo =
+      "El correo @ecohuancayo.pe está reservado para usuarios internos.";
   }
 
   const errorTelefono = validarTelefono(datos?.telefono);
