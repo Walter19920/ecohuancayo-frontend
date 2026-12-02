@@ -38,11 +38,12 @@ import {
 } from "../utils/formatters";
 import {
   normalizarPlaca,
+  validarCargo,
   validarDni,
   validarEmpleado,
-  validarSeleccion,
   validarVehiculo,
 } from "../utils/validaciones";
+import { PAGINA_AUXILIAR } from "../utils/paginacion";
 
 const MENSAJE_RENIEC_POR_DEFECTO =
   "El servicio RENIEC no está disponible. Puede completar los datos manualmente.";
@@ -256,6 +257,7 @@ export default function OperacionesPage() {
   const [guardandoEmpleado, setGuardandoEmpleado] = useState(false);
   const [consultandoDni, setConsultandoDni] = useState(false);
   const [avisoReniec, setAvisoReniec] = useState("");
+  const [dniConsultado, setDniConsultado] = useState("");
 
   const [formVehiculoAbierto, setFormVehiculoAbierto] = useState(false);
   const [formularioVehiculo, setFormularioVehiculo] = useState(
@@ -374,7 +376,23 @@ export default function OperacionesPage() {
   }
 
   function actualizarEmpleado(campo, valor) {
-    setFormularioEmpleado((anterior) => ({ ...anterior, [campo]: valor }));
+    if (campo === "dni" && dniConsultado) {
+      setFormularioEmpleado((anterior) => {
+        if (valor === anterior.dni) return { ...anterior, dni: valor };
+        return {
+          ...anterior,
+          dni: valor,
+          nombres: "",
+          apellidos: "",
+        };
+      });
+      setDniConsultado("");
+      limpiarErrorEmpleado("nombres");
+      limpiarErrorEmpleado("apellidos");
+    } else {
+      setFormularioEmpleado((anterior) => ({ ...anterior, [campo]: valor }));
+    }
+
     limpiarErrorEmpleado(campo);
     if (campo === "dni") setAvisoReniec("");
   }
@@ -397,6 +415,7 @@ export default function OperacionesPage() {
     setFormularioEmpleado(formularioEmpleadoVacio());
     setErroresEmpleado({});
     setAvisoReniec("");
+    setDniConsultado("");
     setFormEmpleadoAbierto(true);
     setFormVehiculoAbierto(false);
   }
@@ -406,6 +425,7 @@ export default function OperacionesPage() {
     setFormEmpleadoAbierto(false);
     setErroresEmpleado({});
     setAvisoReniec("");
+    setDniConsultado("");
   }
 
   function abrirFormVehiculo() {
@@ -430,11 +450,12 @@ export default function OperacionesPage() {
       return;
     }
 
+    const dniSolicitado = formularioEmpleado.dni.trim();
     setConsultandoDni(true);
     setAvisoReniec("");
 
     try {
-      const respuesta = await consultarDni(formularioEmpleado.dni.trim());
+      const respuesta = await consultarDni(dniSolicitado);
 
       if (respuesta.manual === true) {
         const mensaje = respuesta.mensaje ?? MENSAJE_RENIEC_POR_DEFECTO;
@@ -443,14 +464,20 @@ export default function OperacionesPage() {
         return;
       }
 
-      const nombres = String(extraerNombreReniec(respuesta) ?? "");
-      const apellidos = String(extraerApellidosReniec(respuesta) ?? "");
+      const nombres = String(extraerNombreReniec(respuesta) ?? "").trim();
+      const apellidos = String(
+        extraerApellidosReniec(respuesta) ?? "",
+      ).trim();
 
-      setFormularioEmpleado((anterior) => ({
-        ...anterior,
-        nombres: anterior.nombres.trim() ? anterior.nombres : nombres,
-        apellidos: anterior.apellidos.trim() ? anterior.apellidos : apellidos,
-      }));
+      setFormularioEmpleado((anterior) => {
+        if (anterior.dni.trim() !== dniSolicitado) return anterior;
+
+        return {
+          ...anterior,
+          nombres: nombres || anterior.nombres,
+          apellidos: apellidos || anterior.apellidos,
+        };
+      });
 
       setErroresEmpleado((anteriores) => {
         const siguientes = { ...anteriores };
@@ -459,6 +486,7 @@ export default function OperacionesPage() {
         return siguientes;
       });
 
+      setDniConsultado(dniSolicitado);
       toast.info("Datos de RENIEC cargados. Verifica la información.");
     } catch {
       setAvisoReniec(MENSAJE_RENIEC_POR_DEFECTO);
@@ -470,10 +498,48 @@ export default function OperacionesPage() {
     }
   }
 
+  async function existeDniRegistrado(dni) {
+    const normalizado = String(dni ?? "").trim();
+    if (!normalizado) return false;
+
+    if (
+      empleados.some(
+        (empleado) => String(empleado.dni ?? "").trim() === normalizado,
+      )
+    ) {
+      return true;
+    }
+
+    let pagina = 1;
+
+    while (true) {
+      const respuesta = await listarEmpleados({
+        pagina,
+        tamanio_pagina: PAGINA_AUXILIAR.tamanio_pagina,
+      });
+
+      if (
+        respuesta.items.some(
+          (empleado) => String(empleado.dni ?? "").trim() === normalizado,
+        )
+      ) {
+        return true;
+      }
+
+      const totalPaginas = Number(respuesta.total_paginas) || 0;
+      if (pagina >= totalPaginas) break;
+      pagina += 1;
+    }
+
+    return false;
+  }
+
   async function manejarEnvioEmpleado(evento) {
     evento.preventDefault();
 
-    const resultado = validarEmpleado(formularioEmpleado);
+    const resultado = validarEmpleado(formularioEmpleado, {
+      cargos: catalogos.cargos,
+    });
 
     if (!resultado.valido) {
       setErroresEmpleado(resultado.errores);
@@ -484,6 +550,13 @@ export default function OperacionesPage() {
     setGuardandoEmpleado(true);
 
     try {
+      if (await existeDniRegistrado(formularioEmpleado.dni)) {
+        const mensaje = "Ya existe un empleado registrado con ese DNI.";
+        setErroresEmpleado((anteriores) => ({ ...anteriores, dni: mensaje }));
+        toast.error(mensaje);
+        return;
+      }
+
       await registrarEmpleado({
         nombres: formularioEmpleado.nombres,
         apellidos: formularioEmpleado.apellidos,
@@ -496,6 +569,7 @@ export default function OperacionesPage() {
       setFormularioEmpleado(formularioEmpleadoVacio());
       setErroresEmpleado({});
       setAvisoReniec("");
+      setDniConsultado("");
       recargar();
     } catch (err) {
       toast.error(mensajeDeError(err));
@@ -565,10 +639,7 @@ export default function OperacionesPage() {
   async function confirmarCargo() {
     if (!modalCargo || modalCargo.guardando) return;
 
-    const errorCargo = validarSeleccion(
-      modalCargo.idCargo,
-      "Selecciona un cargo.",
-    );
+    const errorCargo = validarCargo(modalCargo.idCargo, catalogos.cargos);
 
     if (errorCargo) {
       setModalCargo((actual) => ({ ...actual, error: errorCargo }));
@@ -677,6 +748,8 @@ export default function OperacionesPage() {
   );
 
   const dniValido = validarDni(formularioEmpleado.dni) === null;
+  const camposReniecBloqueados =
+    Boolean(dniConsultado) && formularioEmpleado.dni.trim() === dniConsultado;
 
   return (
     <div className="space-y-6">
@@ -829,7 +902,7 @@ export default function OperacionesPage() {
                       htmlFor="empleado-dni"
                       error={erroresEmpleado.dni}
                       requerido
-                      ayuda="8 dígitos. Puedes autocompletar los nombres con RENIEC."
+                      ayuda="8 dígitos. Consulta obligatoria en RENIEC para autocompletar identidad."
                     >
                       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                         <input
@@ -883,11 +956,17 @@ export default function OperacionesPage() {
                       onChange={(evento) =>
                         actualizarEmpleado("nombres", evento.target.value)
                       }
-                      className={claseInput(
+                      readOnly={camposReniecBloqueados}
+                      className={`${claseInput(
                         Boolean(erroresEmpleado.nombres),
-                      )}
+                      )} ${
+                        camposReniecBloqueados
+                          ? "bg-slate-50 text-slate-500"
+                          : ""
+                      }`}
                       placeholder="María Elena"
                       aria-invalid={Boolean(erroresEmpleado.nombres)}
+                      aria-readonly={camposReniecBloqueados}
                     />
                   </Campo>
 
@@ -903,11 +982,17 @@ export default function OperacionesPage() {
                       onChange={(evento) =>
                         actualizarEmpleado("apellidos", evento.target.value)
                       }
-                      className={claseInput(
+                      readOnly={camposReniecBloqueados}
+                      className={`${claseInput(
                         Boolean(erroresEmpleado.apellidos),
-                      )}
+                      )} ${
+                        camposReniecBloqueados
+                          ? "bg-slate-50 text-slate-500"
+                          : ""
+                      }`}
                       placeholder="Quispe Ramos"
                       aria-invalid={Boolean(erroresEmpleado.apellidos)}
+                      aria-readonly={camposReniecBloqueados}
                     />
                   </Campo>
 
@@ -915,14 +1000,19 @@ export default function OperacionesPage() {
                     etiqueta="Teléfono"
                     htmlFor="empleado-telefono"
                     error={erroresEmpleado.telefono}
-                    ayuda="Opcional, 6 a 15 caracteres."
+                    ayuda="Opcional, 9 dígitos (inicia con 9)."
                   >
                     <input
                       id="empleado-telefono"
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={9}
                       value={formularioEmpleado.telefono}
                       onChange={(evento) =>
-                        actualizarEmpleado("telefono", evento.target.value)
+                        actualizarEmpleado(
+                          "telefono",
+                          evento.target.value.replace(/\D/g, "").slice(0, 9),
+                        )
                       }
                       className={claseInput(
                         Boolean(erroresEmpleado.telefono),

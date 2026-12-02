@@ -22,6 +22,7 @@ import {
   textoEstado,
 } from "../utils/formatters";
 import { validarCliente, validarRuc } from "../utils/validaciones";
+import { PAGINA_AUXILIAR } from "../utils/paginacion";
 import Pagination from "../components/ui/Pagination";
 
 const MENSAJE_SUNAT_POR_DEFECTO =
@@ -154,6 +155,7 @@ export default function ClientesPage() {
   const [guardando, setGuardando] = useState(false);
   const [consultando, setConsultando] = useState(false);
   const [avisoSunat, setAvisoSunat] = useState("");
+  const [rucConsultado, setRucConsultado] = useState("");
 
   const formRef = useRef(null);
 
@@ -206,6 +208,8 @@ export default function ClientesPage() {
 
   const buscando = busqueda.trim() !== busquedaDebounced;
   const rucValido = validarRuc(formulario.ruc) === null;
+  const camposSunatBloqueados =
+    Boolean(rucConsultado) && formulario.ruc.trim() === rucConsultado;
 
   function limpiarError(campo) {
     setErrores((anteriores) => {
@@ -217,7 +221,23 @@ export default function ClientesPage() {
   }
 
   function actualizarCampo(campo, valor) {
-    setFormulario((anterior) => ({ ...anterior, [campo]: valor }));
+    if (campo === "ruc" && rucConsultado) {
+      setFormulario((anterior) => {
+        if (valor === anterior.ruc) return { ...anterior, ruc: valor };
+        return {
+          ...anterior,
+          ruc: valor,
+          razon_social: "",
+          direccion: "",
+        };
+      });
+      setRucConsultado("");
+      limpiarError("razon_social");
+      limpiarError("direccion");
+    } else {
+      setFormulario((anterior) => ({ ...anterior, [campo]: valor }));
+    }
+
     limpiarError(campo);
     if (campo === "ruc") setAvisoSunat("");
   }
@@ -228,6 +248,7 @@ export default function ClientesPage() {
     setFormulario(formularioVacio());
     setErrores({});
     setAvisoSunat("");
+    setRucConsultado("");
   }
 
   function abrirEditar(cliente) {
@@ -243,6 +264,7 @@ export default function ClientesPage() {
     });
     setErrores({});
     setAvisoSunat("");
+    setRucConsultado("");
   }
 
   function cerrarFormulario() {
@@ -251,6 +273,7 @@ export default function ClientesPage() {
     setClienteEditando(null);
     setErrores({});
     setAvisoSunat("");
+    setRucConsultado("");
   }
 
   function recargar() {
@@ -267,11 +290,12 @@ export default function ClientesPage() {
       return;
     }
 
+    const rucSolicitado = formulario.ruc.trim();
     setConsultando(true);
     setAvisoSunat("");
 
     try {
-      const respuesta = await consultarRuc(formulario.ruc.trim());
+      const respuesta = await consultarRuc(rucSolicitado);
 
       if (respuesta.manual === true) {
         const mensaje = respuesta.mensaje ?? MENSAJE_SUNAT_POR_DEFECTO;
@@ -280,23 +304,25 @@ export default function ClientesPage() {
         return;
       }
 
-      const razonSocial =
+      const razonSocial = String(
         respuesta.razon_social ??
-        respuesta.razonSocial ??
-        respuesta.nombre ??
-        "";
-      const direccion =
-        respuesta.direccion ?? respuesta.domicilio_fiscal ?? "";
+          respuesta.razonSocial ??
+          respuesta.nombre ??
+          "",
+      ).trim();
+      const direccion = String(
+        respuesta.direccion ?? respuesta.domicilio_fiscal ?? "",
+      ).trim();
 
-      setFormulario((anterior) => ({
-        ...anterior,
-        razon_social: anterior.razon_social.trim()
-          ? anterior.razon_social
-          : String(razonSocial ?? ""),
-        direccion: anterior.direccion.trim()
-          ? anterior.direccion
-          : String(direccion ?? ""),
-      }));
+      setFormulario((anterior) => {
+        if (anterior.ruc.trim() !== rucSolicitado) return anterior;
+
+        return {
+          ...anterior,
+          razon_social: razonSocial || anterior.razon_social,
+          direccion: direccion || anterior.direccion,
+        };
+      });
 
       setErrores((anteriores) => {
         const siguientes = { ...anteriores };
@@ -305,6 +331,7 @@ export default function ClientesPage() {
         return siguientes;
       });
 
+      setRucConsultado(rucSolicitado);
       toast.info("Datos de SUNAT cargados. Verifica la información.");
     } catch {
       setAvisoSunat(MENSAJE_SUNAT_POR_DEFECTO);
@@ -314,6 +341,42 @@ export default function ClientesPage() {
     } finally {
       setConsultando(false);
     }
+  }
+
+  async function existeRucRegistrado(ruc) {
+    const normalizado = String(ruc ?? "").trim();
+    if (!normalizado) return false;
+
+    if (
+      clientes.some(
+        (cliente) => String(cliente.ruc ?? "").trim() === normalizado,
+      )
+    ) {
+      return true;
+    }
+
+    let pagina = PAGINA_AUXILIAR.pagina;
+
+    while (true) {
+      const respuesta = await listarClientes({
+        pagina,
+        tamanio_pagina: PAGINA_AUXILIAR.tamanio_pagina,
+      });
+
+      if (
+        respuesta.items.some(
+          (cliente) => String(cliente.ruc ?? "").trim() === normalizado,
+        )
+      ) {
+        return true;
+      }
+
+      const totalPaginas = Number(respuesta.total_paginas) || 0;
+      if (pagina >= totalPaginas) break;
+      pagina += 1;
+    }
+
+    return false;
   }
 
   async function manejarEnvio(evento) {
@@ -331,6 +394,13 @@ export default function ClientesPage() {
     setGuardando(true);
 
     try {
+      if (!esEdicion && (await existeRucRegistrado(formulario.ruc))) {
+        const mensaje = "Ya existe un cliente registrado con ese RUC.";
+        setErrores((anteriores) => ({ ...anteriores, ruc: mensaje }));
+        toast.error(mensaje);
+        return;
+      }
+
       if (esEdicion && clienteEditando) {
         await actualizarCliente(clienteEditando.id_cliente, {
           razon_social: formulario.razon_social,
@@ -355,6 +425,7 @@ export default function ClientesPage() {
       setClienteEditando(null);
       setErrores({});
       setAvisoSunat("");
+      setRucConsultado("");
       setRecargando(true);
       setRecarga((valor) => valor + 1);
     } catch (err) {
@@ -460,8 +531,8 @@ export default function ClientesPage() {
                   requerido={modo !== "editar"}
                   ayuda={
                     modo === "editar"
-                      ? "El RUC no se puede modificar en la edición."
-                      : "11 dígitos, debe comenzar con 10 o 20."
+                      ? "11 dígitos numéricos. El RUC no se puede modificar en la edición."
+                      : "11 dígitos numéricos."
                   }
                 >
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -520,9 +591,13 @@ export default function ClientesPage() {
                     onChange={(evento) =>
                       actualizarCampo("razon_social", evento.target.value)
                     }
-                    className={claseInput(Boolean(errores.razon_social))}
+                    readOnly={camposSunatBloqueados}
+                    className={`${claseInput(Boolean(errores.razon_social))} ${
+                      camposSunatBloqueados ? "bg-slate-50 text-slate-500" : ""
+                    }`}
                     placeholder="Comercial Andina S.A.C."
                     aria-invalid={Boolean(errores.razon_social)}
+                    aria-readonly={camposSunatBloqueados}
                   />
                 </Campo>
               </div>
@@ -540,9 +615,13 @@ export default function ClientesPage() {
                     onChange={(evento) =>
                       actualizarCampo("direccion", evento.target.value)
                     }
-                    className={claseInput(Boolean(errores.direccion))}
+                    readOnly={camposSunatBloqueados}
+                    className={`${claseInput(Boolean(errores.direccion))} ${
+                      camposSunatBloqueados ? "bg-slate-50 text-slate-500" : ""
+                    }`}
                     placeholder="Av. Giraldez 123, Huancayo"
                     aria-invalid={Boolean(errores.direccion)}
+                    aria-readonly={camposSunatBloqueados}
                   />
                 </Campo>
               </div>
@@ -569,14 +648,19 @@ export default function ClientesPage() {
                 etiqueta="Teléfono"
                 htmlFor="cliente-telefono"
                 error={errores.telefono}
-                ayuda="Opcional, 6 a 15 caracteres."
+                ayuda="Opcional, 9 dígitos (inicia con 9)."
               >
                 <input
                   id="cliente-telefono"
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={9}
                   value={formulario.telefono}
                   onChange={(evento) =>
-                    actualizarCampo("telefono", evento.target.value)
+                    actualizarCampo(
+                      "telefono",
+                      evento.target.value.replace(/\D/g, "").slice(0, 9),
+                    )
                   }
                   className={claseInput(Boolean(errores.telefono))}
                   placeholder="964123456"

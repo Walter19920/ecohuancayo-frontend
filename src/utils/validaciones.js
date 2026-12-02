@@ -6,10 +6,10 @@
  * devuelven `{ valido, errores }`, donde `errores` es un objeto indexado por campo.
  */
 
-export const RUC_REGEX = /^(10|20)\d{9}$/;
+export const RUC_REGEX = /^\d{11}$/;
 export const DNI_REGEX = /^\d{8}$/;
 export const CORREO_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-export const TELEFONO_REGEX = /^[0-9+\s-]{6,15}$/;
+export const TELEFONO_REGEX = /^9\d{8}$/;
 export const PLACA_REGEX = /^([A-Z]{3}-\d{3}|[A-Z]{2}-\d{4}|[A-Z]\d[A-Z]-\d{3})$/;
 export const HORA_REGEX = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
 export const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,13 +42,13 @@ export function validarTextoSinNumeros(valor, mensajeVacio, mensajeNumeros) {
   return /\d/.test(String(valor)) ? mensajeNumeros : null;
 }
 
-/** RUC peruano: 11 dígitos con prefijo 10 o 20. */
+/** RUC peruano: exactamente 11 dígitos numéricos. */
 export function validarRuc(valor) {
   if (esVacio(valor)) return "El RUC es obligatorio.";
   const ruc = String(valor).trim();
   if (!/^\d+$/.test(ruc)) return "El RUC solo debe contener dígitos.";
   if (!RUC_REGEX.test(ruc)) {
-    return "El RUC debe tener 11 dígitos y comenzar con 10 o 20.";
+    return "El RUC debe tener exactamente 11 dígitos numéricos.";
   }
   return null;
 }
@@ -139,12 +139,46 @@ export function validarPassword(valor) {
   return null;
 }
 
-/** Teléfono opcional con 6 a 15 caracteres permitidos. */
+/** Teléfono opcional: si se envía, debe ser un celular peruano de 9 dígitos. */
 export function validarTelefono(valor) {
   if (esVacio(valor)) return null;
   if (!TELEFONO_REGEX.test(String(valor).trim())) {
-    return "Ingresa un teléfono válido (6 a 15 caracteres).";
+    return "El teléfono debe tener 9 dígitos numéricos e iniciar con 9.";
   }
+  return null;
+}
+
+/** Indica si un cargo del catálogo está activo (si el catálogo no expone estado, se asume activo). */
+function cargoEstaActivo(cargo) {
+  if (!cargo || typeof cargo !== "object") return false;
+
+  const estado =
+    cargo.estado ??
+    cargo.activo ??
+    cargo.habilitado ??
+    cargo.id_estado ??
+    cargo.estado_cargo;
+
+  if (estado === null || estado === undefined) return true;
+  if (typeof estado === "boolean") return estado;
+  if (typeof estado === "number") return estado !== 0;
+
+  const texto = String(estado).trim().toUpperCase();
+  return !["0", "FALSE", "INACTIVO", "DESHABILITADO", "NO"].includes(texto);
+}
+
+/** Cargo obligatorio, existente en el catálogo y activo. */
+export function validarCargo(valor, cargos = []) {
+  const errorSeleccion = validarSeleccion(valor, "Selecciona un cargo.");
+  if (errorSeleccion) return errorSeleccion;
+
+  const lista = Array.isArray(cargos) ? cargos : [];
+  const cargo = lista.find(
+    (item) => String(item?.id ?? item?.id_cargo) === String(valor),
+  );
+
+  if (!cargo) return "El cargo seleccionado no existe.";
+  if (!cargoEstaActivo(cargo)) return "El cargo seleccionado no está activo.";
   return null;
 }
 
@@ -299,7 +333,8 @@ export function validarCliente(datos, opciones = {}) {
 }
 
 /** Valida el formulario de empleado. */
-export function validarEmpleado(datos) {
+export function validarEmpleado(datos, opciones = {}) {
+  const { cargos = null } = opciones;
   const errores = {};
 
   const errorNombres = validarTextoSinNumeros(
@@ -322,7 +357,9 @@ export function validarEmpleado(datos) {
   const errorTelefono = validarTelefono(datos?.telefono);
   if (errorTelefono) errores.telefono = errorTelefono;
 
-  const errorCargo = validarSeleccion(datos?.id_cargo, "Selecciona un cargo.");
+  const errorCargo = Array.isArray(cargos)
+    ? validarCargo(datos?.id_cargo, cargos)
+    : validarSeleccion(datos?.id_cargo, "Selecciona un cargo.");
   if (errorCargo) errores.id_cargo = errorCargo;
 
   return { valido: Object.keys(errores).length === 0, errores };
